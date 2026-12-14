@@ -67,6 +67,11 @@ ninja.data = [{
           description: "",
           section: "Projects",handler: () => {
               window.location.href = "/projects/12_project/";
+            },},{id: "projects-heterogeneous-graph-attention-network",
+          title: 'Heterogeneous Graph Attention Network',
+          description: "",
+          section: "Projects",handler: () => {
+              window.location.href = "/projects/13_project/";
             },},{id: "projects-grasp",
           title: 'GRASP',
           description: "",
