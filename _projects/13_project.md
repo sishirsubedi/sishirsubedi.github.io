@@ -17,9 +17,8 @@ related_publications: false
 
 <span style="color:#2698ba; font-size:30px; font-weight:bold;">
 Heterogeneous Graph Attention Network 
-
-
 </span>
+
 In this project, we study [HGAT: Heterogeneous Graph Attention Networks for Semi-supervised Short Text Classification](https://arxiv.org/abs/1903.07293)
 
 [Github repo](https://github.com/BUPT-GAMMA/HGAT)
@@ -51,7 +50,14 @@ Next, we generate all possible pairwise adjacency matrices across the three node
 - **Entity–Entity ($A_{EE}$):** $93 \times 93$
 
 
+<div class="row">
+    <div style="width: 90%; height: 90%;  align: left; max-width:400px; max-height:500px">
+ {% include figure.liquid loading="eager" path="assets/img/proj13_hgat_model_trace.png"
+ class="img-fluid rounded z-depth-1" %}
+ </div>
+</div>
 
+<br>
 
 Now let's look at the big picture across `HGAT` and `layers.py`—just the core idea at this stage:
 
@@ -62,14 +68,14 @@ Now let's look at the big picture across `HGAT` and `layers.py`—just the core 
   - **Layer 2:** Takes `x1` (now all in the same `128`-dim space) and aggregates across relations again with type-level attention to produce class log-probabilities (`x2`).
 
 
-# Layer 1 Detail (`GraphAttentionConvolution` + `at1`)
+### Layer 1 is `GraphAttentionConvolution`
 
-Now, let's look at core ideas from the model training code, especially `HGAT/model/code/layers.py`.
+`HGAT/model/code/layers.py`.
 
 `GraphAttentionConvolution(Module)` class is the first layer.
 
 
-## Step 1: Feature Projection
+##### Step 1: Feature Projection
 
 For all three groups (documents/topics/entities), pretrained embeddings are projected onto the same dimension:
 
@@ -102,7 +108,7 @@ Assuming `global_W` is $128 \times 128$:
 
 The dimensions remain unchanged, but the embedding values change.
 
-## Step 2: Combining Information Across Node Types
+##### Step 2: Combining Information Across Node Types
 
 Next, since in our graph we have three types of nodes (documents, topics, and entities), how do we combine information from all these? We use the `Attention_NodeLevel` class for all three nodes, and the corresponding pair will be the other group including itself—i.e., document–document, document–topic, document–entities.
 
@@ -140,7 +146,7 @@ outputs = [
 ]
 ```
 
-## Step 2-Inner: Inside `Attention_NodeLevel`
+##### Inner call: Inside `Attention_NodeLevel`
 
 To understand what is happening in `Attention_NodeLevel`:
 
@@ -219,7 +225,7 @@ Generate the new document embedding:
 h_prime = torch.matmul(attention, g)
 ```
 
-Each node type gets three new embeddings:
+This was each node type gets three new embeddings:
 
 - Doc–Doc $\to 40 \times 128$
 - Doc–Topic $\to 40 \times 128$
@@ -234,9 +240,7 @@ Each node type gets three new embeddings:
 - Entity–Entity $\to 93 \times 128$
 
 
-
-
-## Step 3: Type-Level Attention (`SelfAttention` $\to$ `x1`)
+##### Step 3: Aggregation
 
 Once each node type has its 3 relation embeddings (`[40, 3, 128]` for documents, `[12, 3, 128]` for topics, `[93, 3, 128]` for entities), `self.at1[t1]` fuses those 3 relation views into a single vector per node using `SelfAttention`, followed by `F.relu_` and `F.dropout`, saving `self.emb = x1[0]`:
 
@@ -248,9 +252,8 @@ x1 = [
 ]
 ```
 
----
 
-# Layer 2 Detail (`gc2` + `at2` $\to$ `x2`)
+### Layer 2 is `GraphConvolution`
 
 We start Layer 2 with `x1` from Layer 1:
 
@@ -264,11 +267,11 @@ x1 = [
 
 Here, `dim_1st = 128` (`nhid`), and the Layer 2 output dimension is `dim_2nd` (assuming `nclass = 5` and `orphan = True` with `self.ntype = 3`, `dim_2nd = 5 + 3 - 1 = 7`).
 
-## Step 1: Feature Projection — **No** (Not a Separate Step Like Layer 1)
+##### Step 1: Feature Projection — **No** (Not a Separate Step Like Layer 1)
 
 **No**, there is **no** separate initial projection loop or `global_W` at the start of Layer 2 because all three node types in `x1` are already in the same `128`-dimensional space. Instead, the projection from `128` to `dim_2nd` (`7`) happens inside `self.gc2[0]` (`GraphConvolution(dim_1st, dim_2nd, bias=True)`).
 
-## Step 2: Combining Information Across Node Types — How It Works in Layer 2
+##### Step 2: Combining Information Across Node Types — How It Works in Layer 2
 
 Unlike Layer 1 (`GraphAttentionConvolution` with `self.att_list` and `gamma`), Layer 2 uses a single shared `GraphConvolution` (`self.gc2[0]`)—not `Attention_NodeLevel`.
 
@@ -277,6 +280,20 @@ For each target node type `t1` (`0` = Document, `1` = Topic, `2` = Entity), Laye
 ```python
 x_t1.append(self.gc2[idx](x1[t2], adj_list[t1][t2]))
 ```
+
+
+##### Inputs and Output of `self.gc2[idx](x1[1], adj_list[0][1])`
+
+The two inputs passed into `self.gc2[idx](x1[1], adj_list[0][1])` are:
+
+* **`inputs` = `x1[1]`** (Topic features from Layer 1): shape `12 x 128`
+* **`adj` = `adj_list[0][1]`** (Document–Topic adjacency matrix): sparse shape `40 x 12`
+
+There is **no** `40 x 128` tensor passed in. The output shape is **`40 x 7`**:
+
+1. `support = torch.spmm(inputs, self.weight)` $\to$ `(12, 128) @ (128, 7) = (12, 7)` (one `7`-dim vector per topic)
+2. `output = torch.spmm(adj, support)` $\to$ `(40, 12) @ (12, 7) = (40, 7)` (one `7`-dim vector per document, aggregated from its connected topics)
+
 
 Here, `x1[t2]` is the source node type's Layer 1 embedding, and `adj_list[t1][t2]` is the `(target x source)` adjacency matrix. That gives **three** projected matrices per target node type (one for each source relation):
 
@@ -295,7 +312,7 @@ Here, `x1[t2]` is the source node type's Layer 1 embedding, and `adj_list[t1][t2
 
 Note: each of these three matrices in `x_t1` is a relation-specific node representation (still one row per node in `t1`, with `dim_2nd` columns)—not a single "type-level embedding" for the whole type.
 
-## Step 3: Type-Level Attention (`SelfAttention` $\to$ `x2`)
+##### Step 3: Type-Level Attention (`SelfAttention` $\to$ `x2`)
 
 Next, Layer 2 applies **type-level attention** across those three relation views for each target type `t1`:
 
@@ -319,11 +336,11 @@ x2 = [
 ]
 ```
 
----
 
-# Loss & Output
+### Loss & Output
 
 `HGAT.forward(...)` returns `x2` (where `x2[0]` has shape `(40, 7)` for the 40 documents).
 
 - **`x2[0]` (`40 x 7`)** is the main output for short text classification, with `5` target classes plus `2` orphan slots (`orphan=True` with `ntype = 3`).
 - Because the model outputs `F.log_softmax(..., dim=1)`, training computes `F.nll_loss(output[0][idx_train], labels[idx_train])` (or cross-entropy) on the **labeled training indices** (`idx_train`), so only labeled documents contribute to the loss while all nodes still participate in graph propagation.
+
